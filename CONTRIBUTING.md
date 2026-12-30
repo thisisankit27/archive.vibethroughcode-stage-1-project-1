@@ -66,9 +66,10 @@ Fork it and rebuild it yourself if you want the learning to stick. Following the
 
 ## Running it locally
 
-Setup is in the [README](README.md). There is no test suite — this project was verified by
-inspection, targeted scripts, and running the app, which is stated plainly rather than hidden
-behind a badge. If you add tests, that's a genuinely welcome PR.
+Setup is in the [README](README.md). The guardrails and the streaming flush rule have plain-assert
+tests in `tests/`. Everything else was verified by inspection, targeted scripts, and running the
+app, which is stated plainly rather than hidden behind a badge. If you add tests, that's a
+genuinely welcome PR.
 
 ## Code style
 

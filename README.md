@@ -1,7 +1,10 @@
 # 🦈 Knowledge Assistant
 
 A private, local-first RAG application. Upload PDFs or Markdown, ask questions, get answers
-**with inline citations that are verified deterministically** — no data leaves your machine.
+**with inline citations that are verified deterministically**. The models, the index and your
+documents stay on your machine, and images and diagrams in an answer are blocked from loading
+outside addresses. [What that does not cover](SECURITY.md#an-answer-could-send-data-out-without-a-click)
+is written down too.
 
 Built from scratch over four weeks, one engineering concept per pull request. Every
 architectural decision, and every alternative rejected along the way, is written down in
@@ -27,13 +30,14 @@ Sources:  [1] retrieval-design.md   ·   [2] hybrid-search-notes.pdf
 | **Verified citations** | Every `[n]` is checked against the sources actually issued — invented markers are stripped, not shown |
 | **Streaming** | Tokens appear as they generate, buffered so a citation marker is never split mid-flush |
 | **Conversation memory** | A rolling summary conditions *both* retrieval and generation, computed off the critical path |
-| **Guardrails** | Empty input, prompt injection, empty context, empty response, poisoned summaries |
+| **Guardrails** | Empty input, obvious prompt injection, empty context, empty response, poisoned summaries, images and diagrams that would send a request |
 | **Metadata filtering** | Restrict retrieval to specific documents |
 | **Observability** | Per-turn trace in the UI and a rotating log file — counts and verdicts, never document content |
 | **Graceful degradation** | If the model is unreachable, you still get the passages retrieval found |
 
-Everything runs against a local [Ollama](https://ollama.com). No API keys, no telemetry, no
-uploads.
+Everything runs against a local [Ollama](https://ollama.com). No API keys, no uploads, and no
+telemetry from this app. Streamlit collects its own usage statistics unless you turn them off:
+`streamlit run app.py --browser.gatherUsageStats=false`.
 
 ---
 
@@ -64,6 +68,13 @@ streamlit run app.py
 
 Open the URL Streamlit prints, upload a PDF or `.md` file, press **Build Knowledge Base**, then
 ask a question.
+
+**Run the tests** — plain asserts, no Ollama needed:
+
+```bash
+python tests/test_auto_requests.py
+python tests/test_text_policy.py
+```
 
 > **Note on the virtualenv name.** This repo was developed with the environment in a directory
 > called `.env`. That name collides with the conventional `.env` *file*, which is why
@@ -131,6 +142,7 @@ data/src/
   storage/                    FAISS · BM25 · embeddings
   strategy_pattern/           chunking strategies
   factory_pattern/            document loaders
+tests/                        plain-assert tests for the guardrails and the flush rule
 storage/                      runtime state: indexes, catalog, app.log  (git-ignored logs)
 ```
 
@@ -181,7 +193,19 @@ zero framework imports.
 
 ## Known limitations
 
-Stated deliberately. Each was a decision with reasons, not an oversight.
+Stated deliberately. Each was a decision with reasons, not an oversight — except the first,
+which was a mistake found in a later review.
+
+**Links in an answer still work.** Answers are rendered as Markdown, and until December 2026 an
+image in one made the browser fetch an outside address with no click. A poisoned document could
+have used that to send out text from your other documents. Images and Mermaid diagrams are now
+neutralised before anything is shown, but a link can still carry the same data if you click it.
+The finding, the fix and the remaining gaps are in
+[`SECURITY.md`](SECURITY.md#an-answer-could-send-data-out-without-a-click).
+
+**The injection check is a speed bump.** It matches obvious wordings such as "ignore all previous
+instructions". Paraphrases, other languages and encoded text get past it, and retrieved chunks
+are not scanned at all. `tests/test_text_policy.py` lists examples of what it misses.
 
 **Topic change degrades retrieval.** The conversation summary is prepended to the retrieval
 query, and three sentences of summary outweigh a six-word question. Ask about a new subject on

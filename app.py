@@ -240,7 +240,10 @@ def render_reply_details(response: GenerationResponse, trace: list | None = None
             for source in response.sources:
                 with st.container(border=True):
                     st.caption(f"**{source.display_name}**")
-                    st.write(source.document.page_content)
+                    # st.text, not st.write, wherever a raw chunk is shown. st.write renders
+                    # Markdown, so an image in somebody else's document makes the browser
+                    # fetch its address with no click - see block_auto_requests.
+                    st.text(source.document.page_content)
 
         with st.expander("ℹ️ Details"):
             render_trace(trace)
@@ -301,7 +304,7 @@ def render_reply_details(response: GenerationResponse, trace: list | None = None
                 document = source.document
 
                 st.markdown(f"**`[{source.label}]` {source.display_name}** — fusion rank #{rank}")
-                st.write(document.page_content)
+                st.text(document.page_content)
 
                 chunk_column_1, chunk_column_2 = st.columns(2)
 
@@ -542,7 +545,7 @@ if st.session_state.knowledge_base:
     chunk = chunks[selected_chunk - 1]
 
     with st.expander("📄 Chunk Content", expanded=True):
-        st.write(chunk.page_content)
+        st.text(chunk.page_content)
 
     with st.expander("🏷️ Chunk Metadata"):
         st.json(chunk.metadata)
