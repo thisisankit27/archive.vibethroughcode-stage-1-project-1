@@ -9,6 +9,7 @@ interesting input is not WHAT the model says but where the chunk boundaries fall
 import itertools
 import random
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +20,8 @@ from langchain_core.messages import AIMessageChunk
 
 import data.src.rag as rag
 from data.src.guardrails.output_guardrails import (
+    block_auto_requests,
+    disarm_mermaid,
     sanitize_summary,
     strip_images,
     strip_unverified_citations,
@@ -40,6 +43,25 @@ IMAGES = {
     "joined by removing a citation": f"See ! [9][x]({URL}).",
     "joined by removing two citations": f"See ![9] [8][x]({URL}).",
 }
+
+# A diagram node that is an image. No "![" anywhere.
+_NODE = f'flowchart TD\n A@{{ img: "{URL}", h: 60, w: 60 }}\n'
+
+DIAGRAMS = {
+    "backticks": f"See:\n\n```mermaid\n{_NODE}```\n",
+    "tildes": f"See:\n\n~~~ Mermaid\n{_NODE}~~~\n",
+    "in a list": f"- ```mermaid\n{_NODE}```\n",
+    "entity": f"```&#109;ermaid\n{_NODE}```\n",
+    "suffix of another name": f"```-language-mermaid\n{_NODE}```\n",
+    "carriage return": f"a ``` b\r```mermaid\n{_NODE}```\n",
+    "fence joined by removing a citation": f"``[9]`mermaid\n{_NODE}```\n",
+    "name joined by removing a citation": f"```mer[9]maid\n{_NODE}```\n",
+}
+
+
+def is_safe(text):
+    """No image, no diagram: sanitizing again finds nothing to do."""
+    return "![" not in text and disarm_mermaid(text) == text
 
 
 def stream(chunks, flush_floor):
@@ -103,29 +125,63 @@ def test_bang_and_bracket_in_separate_chunks():
     assert handle.response.answer == shown
 
 
-def test_no_image_survives_any_chunk_size():
-    for name, answer in IMAGES.items():
+def test_disarm_mermaid():
+    assert disarm_mermaid("```mermaid\nA-->B\n```") == "```text mermaid\nA-->B\n```"
+    for name, answer in DIAGRAMS.items():
+        cleaned = disarm_mermaid(strip_unverified_citations(answer, SOURCES))
+        assert "text " in cleaned, name
+        assert disarm_mermaid(cleaned) == cleaned, name
+
+    for text in ("```python\nx = 1\n```", "a mermaid", "```\nmermaid\n```", "", "`x`"):
+        assert disarm_mermaid(text) == text
+    assert disarm_mermaid(None) is None
+
+
+def test_flush_point_holds_an_unfinished_fence_line():
+    assert rag._safe_flush_point("so:\n``") == 4
+    assert rag._safe_flush_point("so:\n```mer") == 4
+    assert rag._safe_flush_point("so:\n```mer[9") == 4
+    assert rag._safe_flush_point("so:\n``[9]") == 4
+    assert rag._safe_flush_point("so:\n```python\n") == 14
+    assert rag._safe_flush_point("use `x` here") == 12
+
+
+def test_long_backtick_runs_do_not_hang():
+    started = time.perf_counter()
+    rag._safe_flush_point("`" * 20_000 + "\n")
+    rag._safe_flush_point("`[9]" * 2_000 + "\n")
+    assert time.perf_counter() - started < 2
+
+
+def test_nothing_survives_any_chunk_size():
+    for name, answer in {**IMAGES, **DIAGRAMS}.items():
         for size, floor in itertools.product(range(1, len(answer) + 1), (1, 2, 20)):
             shown, handle = stream(cut(answer, size), floor)
 
-            assert "![" not in shown, (name, size, floor, shown)
-            assert "![" not in handle.response.answer, (name, size, floor)
+            assert is_safe(shown), (name, size, floor, shown)
+            assert is_safe(handle.response.answer), (name, size, floor)
 
 
-def test_no_image_survives_random_chunks():
-    pieces = ["!", "[", "]", "[9]", "[1]", " ", "\n", "x", "(u)", "![", "! ", "[12345"]
+def test_nothing_survives_random_chunks():
+    pieces = [
+        "!", "[", "]", "[9]", "[1]", " ", "\n", "\r", "x", "(u)", "![", "! ", "[12345",
+        "`", "``", "```", "~", "~~~", "mermaid", "mer", "maid", "- ", "> ",
+    ]
     rng = random.Random(0)
 
-    for _ in range(4000):
+    for _ in range(12000):
         chunks = rng.choices(pieces, k=rng.randint(1, 12))
         shown, handle = stream(chunks, rng.choice((1, 2, 3)))
 
-        assert "![" not in shown, chunks
-        assert "![" not in (handle.response.answer or ""), chunks
+        assert is_safe(shown), chunks
+        assert is_safe(handle.response.answer or ""), chunks
 
 
 def test_ordinary_answers_are_not_changed_or_lost():
-    answer = "It works! [1] Really! See [the docs](x), a[0] != b[1], and stop!"
+    answer = (
+        "It works! [1] Really! See [the docs](x), a[0] != b[1], about ~60 of `x`.\n\n"
+        "```python\nprint('hi')\n```\n\nand stop!"
+    )
 
     for size, floor in itertools.product(range(1, 12), (1, 20)):
         shown, _ = stream(cut(answer, size), floor)
@@ -133,12 +189,13 @@ def test_ordinary_answers_are_not_changed_or_lost():
 
 
 def test_blocking_path_and_summary():
-    for name, answer in IMAGES.items():
+    for name, answer in {**IMAGES, **DIAGRAMS}.items():
         response = GenerationResponse(success=True, answer=answer, sources=SOURCES)
 
         assert validate_output(response) is None
-        assert "![" not in response.answer, name
-        assert "![" not in sanitize_summary(answer), name
+        assert is_safe(response.answer), name
+        assert is_safe(sanitize_summary(answer)), name
+        assert block_auto_requests(response.answer) == response.answer, name
 
 
 def test_raw_chunks_are_not_rendered_as_markdown():

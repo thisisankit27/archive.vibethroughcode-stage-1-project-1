@@ -21,9 +21,10 @@ from data.src.retriever.retrieval_service import RetrievalService
 from data.src.guardrails.input_guardrails import validate_input
 from data.src.guardrails.context_guardrails import validate_context
 from data.src.guardrails.output_guardrails import (
+    FENCE_LINE_IN_FLIGHT,
     IMAGE_OPENER_IN_FLIGHT,
+    block_auto_requests,
     sanitize_summary,
-    strip_images,
     strip_unverified_citations,
     validate_output,
     validate_summary,
@@ -182,7 +183,8 @@ def _retrieve_context(
 
 def _safe_flush_point(pending: str) -> int:
     """How many characters of `pending` can be sent to the UI without splitting a
-    citation marker or an image opener. Everything before the returned index is safe.
+    citation marker, an image opener or a code fence line. Everything before the returned
+    index is safe.
 
     WHY THIS EXISTS
     A marker does not arrive as a marker. It arrives as "[", then "1", then "]",
@@ -199,18 +201,22 @@ def _safe_flush_point(pending: str) -> int:
     multi-byte sequence. Here the "sequence" is "[" ... "]".
 
     "![" IS THE SAME PROBLEM. Flush between "!" and "[" and strip_images sees neither half as
-    an image, while the browser sees both halves joined and fetches the address. So the two
-    rules run in turn: find where a citation could be cut, then check that what would be
-    flushed does not end in a "!" still waiting for its next character.
+    an image, while the browser sees both halves joined and fetches the address. A fence line
+    is the same again: "```mer" and "maid" are each harmless to disarm_mermaid. So the rules
+    run in turn: find where a citation could be cut, then check that what would be flushed
+    does not end in the middle of either of the others.
 
     Pure function - no model, no I/O - so it is testable on its own.
     """
 
     safe = _citation_flush_point(pending)
 
-    opener = IMAGE_OPENER_IN_FLIGHT.search(pending, 0, safe)
+    for in_flight in (IMAGE_OPENER_IN_FLIGHT, FENCE_LINE_IN_FLIGHT):
+        held = in_flight.search(pending, 0, safe)
+        if held:
+            safe = held.start()
 
-    return opener.start() if opener else safe
+    return safe
 
 
 def _citation_flush_point(pending: str) -> int:
@@ -437,8 +443,8 @@ def _stream_tokens(
 
             # A marker is in flight at the very start of the buffer, so there is no safe
             # prefix at all. Wait for more tokens rather than splitting it. MARKER_MAX
-            # guarantees this cannot loop forever for "[", and a "!" is held only until the
-            # first character after it that is not part of a marker.
+            # guarantees this cannot loop forever for "[". A "!" is held only until the first
+            # character after it that is not part of a marker, and a fence until its line ends.
             if safe == 0:
                 continue
 
@@ -446,8 +452,8 @@ def _stream_tokens(
             # guarantees the slice contains no partial marker - the two decisions are
             # coupled, and weakening the boundary rule silently reintroduces the leak.
             #
-            # Images last: removing a citation can join a "!" to a "[".
-            yield strip_images(strip_unverified_citations(pending[:safe], sources))
+            # block_auto_requests last: removing a citation can join a "!" to a "[".
+            yield block_auto_requests(strip_unverified_citations(pending[:safe], sources))
             emitted = True
 
             pending = pending[safe:]
@@ -457,7 +463,7 @@ def _stream_tokens(
         # unmatched at this point is literal text - no tokens remain that could close it.
         # Skipping this would silently swallow the tail of the answer.
         if pending:
-            yield strip_images(strip_unverified_citations(pending, sources))
+            yield block_auto_requests(strip_unverified_citations(pending, sources))
             emitted = True
 
     except DependencyError as error:

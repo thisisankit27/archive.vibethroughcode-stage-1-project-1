@@ -242,7 +242,7 @@ def render_reply_details(response: GenerationResponse, trace: list | None = None
                     st.caption(f"**{source.display_name}**")
                     # st.text, not st.write, wherever a raw chunk is shown. st.write renders
                     # Markdown, so an image in somebody else's document makes the browser
-                    # fetch its address with no click - see strip_images.
+                    # fetch its address with no click - see block_auto_requests.
                     st.text(source.document.page_content)
 
         with st.expander("ℹ️ Details"):
