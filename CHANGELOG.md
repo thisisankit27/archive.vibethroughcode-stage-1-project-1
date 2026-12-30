@@ -9,6 +9,20 @@ Full reasoning for each decision, including the alternatives rejected, is in
 
 ---
 
+## After Stage 1
+
+### Security review — December 2026
+- **An answer could send data out with no click.** Markdown images and Mermaid diagrams in
+  answers, summaries and raw chunks made the browser fetch an outside address. They are now
+  neutralised in code before anything is shown, and `_safe_flush_point` no longer splits `!` from
+  `[`. The finding and what is still not covered are in [`SECURITY.md`](SECURITY.md).
+- **The injection check matches intent, not six phrases.** Text is normalised first, and the bare
+  word "bypass" is no longer refused. Still a speed bump.
+- Corrected the README's "no data leaves your machine" and "no telemetry".
+- First tests in the repo: `tests/`, plain asserts.
+
+---
+
 ## Week 4 — Production Readiness
 
 Turning a prototype into an application: how long the user waits, what it remembers, what is
